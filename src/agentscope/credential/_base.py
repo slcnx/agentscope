@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """The credential base class."""
+
 from typing import TYPE_CHECKING, Type
 
 from pydantic import BaseModel, Field
@@ -11,6 +12,10 @@ if TYPE_CHECKING:
     from ..model import ChatModelBase, ModelCard
     from ..tts import TTSModelBase
     from ..tts._tts_model_card import TTSModelCard
+
+
+class ModelDiscoveryError(RuntimeError):
+    """The provider returned an unusable model listing."""
 
 
 class CredentialBase(BaseModel):
@@ -79,6 +84,14 @@ class CredentialBase(BaseModel):
                 A list of candidate models described by their model cards.
         """
         return cls.get_chat_model_class().list_models()
+
+    async def list_available_models(self) -> list["ModelCard"]:
+        """List chat models available to this credential instance.
+
+        Providers with credential-specific discovery can override this
+        method. The default preserves the built-in static model catalog.
+        """
+        return self.list_models()
 
     @classmethod
     def get_embedding_model_class(cls) -> Type["EmbeddingModelBase"] | None:

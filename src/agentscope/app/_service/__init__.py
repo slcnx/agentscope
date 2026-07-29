@@ -17,6 +17,7 @@ from ._tts_model import get_tts_model
 from ._session import SessionService, SessionStatus
 from ._session_projection import SessionProjection
 from ._projectors import SubagentHitlProjector
+from ._settings import AppSettings, SettingsService
 from ._toolkit import get_toolkit
 
 __all__ = [
@@ -29,6 +30,8 @@ __all__ = [
     "KnowledgeBaseService",
     "KnowledgeBaseView",
     "ResourceAccessService",
+    "AppSettings",
+    "SettingsService",
     "SessionService",
     "SessionStatus",
     "SessionProjection",

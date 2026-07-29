@@ -450,6 +450,26 @@ class TestLocalWorkspaceOffload(IsolatedAsyncioTestCase):
         expected_content = "Tool execution successful!"
         self.assertEqual(content, expected_content)
 
+    async def test_offload_tool_result_with_unsafe_id(self) -> None:
+        """Provider tool ids must never become unsafe filesystem paths."""
+        tool_result = ToolResultBlock(
+            id="sig:EpIE+/nested\\windows?name*",
+            name="PowerShell",
+            output="safe output",
+            state=ToolResultState.SUCCESS,
+        )
+
+        file_path = await self.workspace.offload_tool_result(
+            "unsafe_tool_id",
+            tool_result,
+        )
+
+        self.assertTrue(os.path.isfile(file_path))
+        self.assertEqual(Path(file_path).parent.name, "unsafe_tool_id")
+        self.assertNotRegex(Path(file_path).name, r'[:/\\?*<>|\"]')
+        async with aiofiles.open(file_path, "r") as f:
+            self.assertEqual(await f.read(), "safe output")
+
     async def test_offload_tool_result_with_blocks(self) -> None:
         """Test offloading tool result with TextBlock and DataBlock output.
 

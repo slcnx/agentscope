@@ -40,6 +40,7 @@ from ._tts_model import get_tts_model
 from ._toolkit import get_toolkit
 from ._session_projection import SessionProjection
 from ._projectors import SubagentHitlProjector
+from ._settings import SettingsService
 
 from ..._logging import logger
 from ...agent import Agent, ModelConfig
@@ -86,6 +87,7 @@ class ChatService:
         custom_subagent_templates: dict[str, SubAgentTemplate] | None = None,
         custom_agent_cls: type[Agent] | None = None,
         extra_projectors: list[EventProjector] | None = None,
+        settings_service: SettingsService | None = None,
     ) -> None:
         """Initialize chat service.
 
@@ -113,6 +115,10 @@ class ChatService:
                 assembly and model / TTS construction all route
                 through this service so shared credentials, agents,
                 and knowledge bases work uniformly.
+            settings_service (`SettingsService | None`, optional):
+                Resolves user-scoped runtime settings, including the global
+                bypass override. A service backed by ``message_bus`` is used
+                when omitted.
             knowledge_base_manager (`KnowledgeBaseManagerBase | None`, \
              optional):
                 The application's knowledge base manager.  When
@@ -151,6 +157,10 @@ class ChatService:
         self._background_task_manager = background_task_manager
         self._message_bus = message_bus
         self._access = resource_access_service
+        self._settings = settings_service or SettingsService(
+            message_bus,
+            storage=storage,
+        )
         self._knowledge_base_manager = knowledge_base_manager
         self._extra_agent_middlewares = extra_agent_middlewares
         self._extra_agent_tools = extra_agent_tools
@@ -328,6 +338,15 @@ class ChatService:
                     f"agent {agent_id!r}."
                 ),
             )
+
+        session_record.state = session_record.state.model_copy(deep=True)
+        stored_permission_mode = session_record.state.permission_context.mode
+        session_record.state.permission_context.mode = (
+            await self._settings.resolve_permission_mode(
+                user_id,
+                stored_permission_mode,
+            )
+        )
         workspace = await self._workspace_manager.get_workspace(
             user_id,
             agent_id,
@@ -672,6 +691,9 @@ class ChatService:
                 # acquire the lock and load a stale state from storage
                 # before this write lands.
                 async def _persist() -> None:
+                    # The global bypass is a runtime override. Preserve the
+                    # session's own mode so disabling it restores that mode.
+                    agent.state.permission_context.mode = stored_permission_mode
                     if reply_msg is not None:
                         await self._storage.upsert_message(
                             user_id,

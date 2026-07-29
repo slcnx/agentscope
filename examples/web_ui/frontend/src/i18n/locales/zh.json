@@ -297,6 +297,9 @@
 		"availableModels": "可用模型",
 		"noModels": "暂无可用模型",
 		"noModelsDescription": "该提供商未返回任何模型。",
+		"modelLoadFailed": "无法加载模型",
+		"refreshModels": "刷新模型",
+		"retryModels": "重试",
 		"deleteEntity": "凭证",
 		"subtitle": "模型 API 授权配置",
 		"configured": "已配置",
@@ -502,6 +505,12 @@
 		"username": "用户名",
 		"usernamePlaceholder": "请输入用户名",
 		"submit": "开始使用",
+		"executionPermissions": "执行权限",
+		"executionPermissionsDescription": "控制此用户所有 Agent 任务的运行时权限。",
+		"globalBypass": "全局 Bypass",
+		"globalBypassDescription": "开启后，已有和新建的会话、队长、受邀成员、子 Agent 与定时任务都不再请求工具执行确认。关闭后恢复各会话原本的权限模式。仅建议在可信的本地环境中使用。",
+		"globalBypassEnabled": "全局 Bypass 已开启",
+		"globalBypassDisabled": "全局 Bypass 已关闭",
 		"hint": "此应用仅提供前端服务，所有数据均来自填写的服务器地址，用户名仅用于服务端鉴权。"
 	},
 	"tour": {
@@ -600,5 +609,15 @@
 		"running": "运行中",
 		"idle": "空闲",
 		"missingSession": "（无会话）"
+	},
+	"session-status": {
+		"running": "运行中",
+		"completed": "已完成",
+		"failed": "已失败",
+		"interrupted": "已中断",
+		"idle": "尚未运行",
+		"awaiting_permission": "等待确认",
+		"awaiting_external_result": "等待外部结果",
+		"missing": "会话不可用"
 	}
 }

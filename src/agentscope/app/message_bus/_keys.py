@@ -19,6 +19,13 @@ from typing import Final
 class MessageBusKeys:
     """Application-layer key conventions for the message bus."""
 
+    _USER_SETTINGS = "agentscope:user:settings:{uid}"
+
+    @classmethod
+    def user_settings(cls, user_id: str) -> str:
+        """Persistent registry namespace for one user's app settings."""
+        return cls._USER_SETTINGS.format(uid=user_id)
+
     # ------------------------------------------------------------------
     # Run-trigger queue — the discriminator carried by each entry on the
     # shared trigger queue, telling the dispatcher how to spawn the run.

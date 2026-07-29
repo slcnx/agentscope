@@ -55,6 +55,7 @@ from ._session_projection import SessionProjection
 from ._projectors import SubagentHitlProjector
 from ..._logging import logger
 from ...message import ToolCallState
+from ...types import ReplyFinishedReason
 
 
 class SessionStatus(StrEnum):
@@ -68,7 +69,7 @@ class SessionStatus(StrEnum):
 
     Precedence: ``RUNNING`` is decided first from the distributed
     session-run lock; only when the session is not held by any worker
-    do the ``AWAITING_*`` / ``IDLE`` values (derived from the stored
+    do the waiting, terminal, or idle values (derived from the stored
     context tail) apply. This ordering reflects the ground-truth
     hierarchy — while a worker owns the run, the live in-memory state
     supersedes the persisted snapshot, which is by definition stale
@@ -77,8 +78,12 @@ class SessionStatus(StrEnum):
     Values:
         - ``RUNNING``: a worker somewhere in the cluster currently
           holds the session's run lease on the message bus.
-        - ``IDLE``: no worker is running the session, and its
-          persisted context is not parked on any pending tool call.
+        - ``COMPLETED``: the latest assistant reply completed, including
+          legacy replies persisted without a finish reason.
+        - ``FAILED``: the latest assistant reply ended with an error or
+          exceeded its iteration limit.
+        - ``INTERRUPTED``: the latest assistant reply was interrupted.
+        - ``IDLE``: the session has no terminal assistant reply yet.
         - ``AWAITING_PERMISSION``: no worker is running the session,
           and the persisted context tail has at least one tool call
           waiting for user permission confirmation (HITL).
@@ -89,6 +94,9 @@ class SessionStatus(StrEnum):
     """
 
     RUNNING = "running"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    INTERRUPTED = "interrupted"
     IDLE = "idle"
     AWAITING_PERMISSION = "awaiting_permission"
     AWAITING_EXTERNAL_RESULT = "awaiting_external_result"
@@ -144,18 +152,16 @@ class SessionService:
     ) -> SessionStatus | None:
         """Return the unified :class:`SessionStatus` for a session.
 
-        The status collapses two orthogonal signals into a single
-        four-valued enum:
+        The status collapses two orthogonal signals into one enum:
 
         - cluster liveness comes from the distributed session-run lock
           on the shared message bus (Redis in production) — the answer
           is cluster-wide, so any worker in the deployment holding the
           lease yields ``RUNNING`` regardless of which API replica
           serves the caller;
-        - the parked state (``AWAITING_PERMISSION`` /
-          ``AWAITING_EXTERNAL_RESULT`` / ``IDLE``) is derived from the
-          persisted ``AgentState.context`` tail, and only applies when
-          no worker owns the run.
+        - waiting, terminal, and idle states are derived from the
+          persisted ``AgentState.context`` tail, and only apply when no
+          worker owns the run.
 
         The ``RUNNING`` check is performed **before** loading the
         persisted context: while a worker owns the run, the live
@@ -199,10 +205,14 @@ class SessionService:
         if session is None:
             return None
 
-        return self._derive_parked_status(session.state.context)
+        return self.derive_status(session.state.context)
 
     @staticmethod
-    def _derive_parked_status(context: list) -> SessionStatus:
+    def derive_status(
+        context: list,
+        *,
+        is_running: bool = False,
+    ) -> SessionStatus:
         """Derive the parked :class:`SessionStatus` from a persisted
         ``AgentState.context``.
 
@@ -214,10 +224,10 @@ class SessionService:
         confirmation, so the caller-visible status is dominated by the
         blocker.
 
-        Callers must first ensure the session is not currently held by
-        any worker (see :attr:`SessionStatus.RUNNING`) — while a worker
-        owns the run, the live in-memory state supersedes the persisted
-        snapshot and this function's answer is by definition stale.
+        ``is_running`` takes precedence because live in-memory state
+        supersedes the persisted snapshot. Legacy assistant replies that
+        predate ``finished_reason`` persistence are treated as completed
+        when they contain neither pending tool calls nor an error.
 
         Args:
             context (`list[Msg]`):
@@ -225,22 +235,42 @@ class SessionService:
 
         Returns:
             `SessionStatus`:
-                One of ``AWAITING_PERMISSION``,
-                ``AWAITING_EXTERNAL_RESULT``, or ``IDLE``.
+                The unified live, waiting, terminal, or idle state.
         """
+        if is_running:
+            return SessionStatus.RUNNING
         if not context:
             return SessionStatus.IDLE
         last_msg = context[-1]
         if last_msg.role != "assistant":
             return SessionStatus.IDLE
         tool_calls = last_msg.get_content_blocks("tool_call")
-        if not tool_calls:
-            return SessionStatus.IDLE
         if any(tc.state == ToolCallState.ASKING for tc in tool_calls):
             return SessionStatus.AWAITING_PERMISSION
         if any(tc.state == ToolCallState.SUBMITTED for tc in tool_calls):
             return SessionStatus.AWAITING_EXTERNAL_RESULT
-        return SessionStatus.IDLE
+
+        if last_msg.error is not None:
+            return SessionStatus.FAILED
+        match last_msg.finished_reason:
+            case ReplyFinishedReason.COMPLETED:
+                return SessionStatus.COMPLETED
+            case (
+                ReplyFinishedReason.ERROR
+                | ReplyFinishedReason.EXCEED_MAX_ITERS
+            ):
+                return SessionStatus.FAILED
+            case ReplyFinishedReason.INTERRUPTED:
+                return SessionStatus.INTERRUPTED
+        # Older persisted assistant replies did not carry
+        # ``finished_reason``. Reaching this point still means that the
+        # reply is neither running, waiting, nor failed.
+        return SessionStatus.COMPLETED
+
+    @staticmethod
+    def _derive_parked_status(context: list) -> SessionStatus:
+        """Backward-compatible alias for inactive status derivation."""
+        return SessionService.derive_status(context)
 
     # ------------------------------------------------------------------
     # Cancel

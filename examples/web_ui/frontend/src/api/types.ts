@@ -38,6 +38,10 @@ export interface InviteConfig {
 	invite_description?: string | null;
 }
 
+export interface AppSettings {
+	global_bypass: boolean;
+}
+
 // ─── Agent ────────────────────────────────────────────────────────────────────
 
 export interface AgentData {
@@ -196,6 +200,15 @@ export interface SessionListResponse {
 	total: number;
 }
 
+export type SessionStatus =
+	| 'running'
+	| 'completed'
+	| 'failed'
+	| 'interrupted'
+	| 'idle'
+	| 'awaiting_permission'
+	| 'awaiting_external_result';
+
 /**
  * Response body for `GET /schedule/{id}/sessions`. Returns plain
  * `SessionRecord[]` (no team / is_running enrichment) because
@@ -232,6 +245,8 @@ export interface TeamMemberInfo {
 	agent: AgentView;
 	/** `null` if the agent is in an inconsistent state (no session). */
 	session_id: string | null;
+	/** Live or terminal execution state for the team-scoped session. */
+	status: SessionStatus | null;
 }
 
 /**
@@ -260,6 +275,7 @@ export interface TeamDetailResponse {
 export interface SessionView {
 	session: SessionRecord;
 	is_running: boolean;
+	status: SessionStatus;
 	team: TeamDetailResponse | null;
 }
 

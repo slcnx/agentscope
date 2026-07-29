@@ -19,6 +19,7 @@ from ._service import (
     IndexWorker,
     KnowledgeBaseService,
     ResourceAccessService,
+    SettingsService,
     SessionService,
 )
 
@@ -93,6 +94,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         )
         app.state.resource_access_service = resource_access_service
 
+        settings_service = SettingsService(message_bus, storage=storage)
+        app.state.settings_service = settings_service
+
         chat_service = ChatService(
             storage=storage,
             workspace_manager=workspace_manager,
@@ -100,6 +104,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             background_task_manager=bg_manager,
             message_bus=message_bus,
             resource_access_service=resource_access_service,
+            settings_service=settings_service,
             knowledge_base_manager=knowledge_base_manager,
             extra_agent_middlewares=app.state.extra_agent_middlewares,
             extra_agent_tools=app.state.extra_agent_tools,

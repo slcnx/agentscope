@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 
-import { credentialApi, modelApi } from '@/api';
+import { credentialApi } from '@/api';
 import type { CredentialView, ModelCard } from '@/api';
 
 export interface CredentialWithModels {
@@ -10,7 +10,8 @@ export interface CredentialWithModels {
 
 /**
  * Fetches all credentials and their available models, grouped by provider type.
- * Provider type is read from `credential.data.type`.
+ * Each saved credential is queried independently, allowing custom endpoints
+ * to expose their live model list.
  * Credentials without a `type` field or whose model fetch fails are silently skipped.
  */
 export function useAvailableModels() {
@@ -31,7 +32,7 @@ export function useAvailableModels() {
 					if (!type) return;
 					if (!result[type]) result[type] = [];
 					try {
-						const { models } = await modelApi.list(type);
+						const { models } = await credentialApi.listModels(credential.id);
 						result[type].push({ credential, models });
 					} catch {
 						result[type].push({ credential, models: [] });

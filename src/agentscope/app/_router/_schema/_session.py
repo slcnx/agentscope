@@ -31,6 +31,13 @@ class TeamMemberView(BaseModel):
             "inconsistent state (worker without a session)."
         ),
     )
+    status: SessionStatus | None = Field(
+        default=None,
+        description=(
+            "The member session's execution status. ``None`` when the "
+            "member has no readable session."
+        ),
+    )
 
 
 class TeamDetailResponse(BaseModel):
@@ -166,6 +173,9 @@ class SessionView(BaseModel):
     )
     is_running: bool = Field(
         description="Whether a chat run is currently active on this session.",
+    )
+    status: SessionStatus = Field(
+        description="Unified live or terminal execution status.",
     )
     team: TeamDetailResponse | None = Field(
         default=None,

@@ -151,7 +151,7 @@ export const CreateMCPDialog = ({ children, onAdd }: Props) => {
 									value={configValue}
 									onChange={(e) => setConfigValue(e.target.value)}
 									placeholder={
-										'{\n  "mcpServers": {\n    "playwright": {\n      "command": "npx",\n      "args": ["@playwright/mcp@latest"]\n    }\n  }\n}'
+										'{\n  "mcpServers": {\n    "playwright": {\n      "command": "npx",\n      "args": ["-y", "@playwright/mcp@latest", "--isolated"]\n    }\n  }\n}'
 									}
 								/>
 							</InputGroup>

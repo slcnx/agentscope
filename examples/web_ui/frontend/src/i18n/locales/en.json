@@ -297,6 +297,9 @@
 		"availableModels": "Available Models",
 		"noModels": "No models available",
 		"noModelsDescription": "This provider returned no models.",
+		"modelLoadFailed": "Could not load models",
+		"refreshModels": "Refresh models",
+		"retryModels": "Try again",
 		"deleteEntity": "credential",
 		"subtitle": "Model API credential configuration",
 		"configured": "Configured",
@@ -502,6 +505,12 @@
 		"username": "Username",
 		"usernamePlaceholder": "Your username",
 		"submit": "Get Started",
+		"executionPermissions": "Execution permissions",
+		"executionPermissionsDescription": "Control runtime permissions for every agent task owned by this user.",
+		"globalBypass": "Global Bypass",
+		"globalBypassDescription": "When enabled, existing and new sessions, leaders, invited members, sub-agents, and scheduled tasks skip tool confirmation. Disabling it restores each session's saved permission mode. Use only in a trusted local environment.",
+		"globalBypassEnabled": "Global Bypass enabled",
+		"globalBypassDisabled": "Global Bypass disabled",
 		"hint": "This is a frontend-only application, and all data are served from the Server URL above. The username is used solely for server-side authentication."
 	},
 	"tour": {
@@ -600,5 +609,15 @@
 		"running": "Running",
 		"idle": "Idle",
 		"missingSession": "(no session)"
+	},
+	"session-status": {
+		"running": "Running",
+		"completed": "Completed",
+		"failed": "Failed",
+		"interrupted": "Interrupted",
+		"idle": "Not started",
+		"awaiting_permission": "Waiting for permission",
+		"awaiting_external_result": "Waiting for external result",
+		"missing": "Session unavailable"
 	}
 }

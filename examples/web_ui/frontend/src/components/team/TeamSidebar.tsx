@@ -1,7 +1,8 @@
 import { Bot, Crown } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 
-import type { TeamDetailResponse, TeamMemberInfo, AgentView } from '@/api';
+import type { TeamDetailResponse, TeamMemberInfo, AgentView, SessionStatus } from '@/api';
+import { SessionStatusIndicator } from '@/components/session/SessionStatusIndicator';
 import {
 	Sidebar,
 	SidebarContent,
@@ -25,6 +26,8 @@ interface TeamSidebarProps {
 	 * being clicked is already the current one.
 	 */
 	currentSessionId: string;
+	/** Execution state of the leader's team-scoped session. */
+	leaderStatus: SessionStatus;
 }
 
 /**
@@ -53,7 +56,7 @@ interface TeamSidebarProps {
  *   area; used to drive row highlighting.
  * @returns A vertical sidebar element.
  */
-export function TeamSidebar({ team, currentSessionId }: TeamSidebarProps) {
+export function TeamSidebar({ team, currentSessionId, leaderStatus }: TeamSidebarProps) {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 
@@ -75,6 +78,7 @@ export function TeamSidebar({ team, currentSessionId }: TeamSidebarProps) {
 			<SidebarMenuButton isActive={currentSessionId === leaderSessionId} onClick={goToLeader}>
 				<Crown />
 				<span className="truncate">{leader.data.name}</span>
+				<SessionStatusIndicator status={leaderStatus} className="ml-auto" />
 			</SidebarMenuButton>
 		</SidebarMenuItem>
 	);
@@ -88,6 +92,7 @@ export function TeamSidebar({ team, currentSessionId }: TeamSidebarProps) {
 			>
 				<Bot />
 				<span className="truncate">{member.agent.data.name}</span>
+				<SessionStatusIndicator status={member.status} className="ml-auto" />
 			</SidebarMenuButton>
 		</SidebarMenuItem>
 	);

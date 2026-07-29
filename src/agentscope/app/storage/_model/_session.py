@@ -31,6 +31,14 @@ class ChatModelConfig(BaseModel):
     parameters: dict
     """The model parameters."""
 
+    stream: bool | None = None
+    """Whether to stream model output.
+
+    ``None`` uses the provider compatibility default. Custom OpenAI-compatible
+    endpoints default to non-streaming because many proxies implement the
+    request schema but do not reliably terminate streamed tool calls.
+    """
+
 
 class TTSModelConfig(BaseModel):
     """The TTS model configuration class."""

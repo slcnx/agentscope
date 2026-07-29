@@ -9,7 +9,7 @@ export default defineConfig({
 	plugins: [react(), tailwindcss(), svgr()],
 	server: {
 		proxy: {
-			'/api': 'http://localhost:3000',
+			'/api': process.env.WEB_UI_BACKEND_URL ?? 'http://127.0.0.1:3002',
 		},
 	},
 	resolve: {
