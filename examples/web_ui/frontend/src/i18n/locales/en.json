@@ -94,7 +94,8 @@
 		"stop": "Stop generating",
 		"stopping": "Stopping ...",
 		"deferredSend": "Queue send",
-		"pendingMessage": "Message queued — will send automatically"
+		"pendingMessage": "Message queued — will send automatically",
+		"newLineHint": "Shift + Enter for new line"
 	},
 	"confirmCard": {
 		"toConfirm": "to confirm",
