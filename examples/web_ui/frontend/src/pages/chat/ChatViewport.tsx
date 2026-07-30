@@ -211,28 +211,17 @@ export function ChatViewport({ agentId, sessionId, onTeamUpdated }: ChatViewport
 	const [tasksContext, setTasksContext] = useState<TaskContext | null>(null);
 	const [permissionContext, setPermissionContext] = useState<PermissionContext | null>(null);
 	const [contextUsage, setContextUsage] = useState<ContextUsage | null>(null);
+	const userDismissedPanelRef = useRef(false);
 	// Dock layout: columns laid out left→right, each holding up to 2
 	// panels stacked top→bottom. Open order determines placement.
 	const [panelLayout, setPanelLayout] = useState<PanelKey[][]>([]);
-	const tasksContextSnapshotRef = useRef<string | null>(null);
-	const taskPanelAutoOpenHandledRef = useRef(false);
-
-	useEffect(() => {
-		tasksContextSnapshotRef.current = null;
-		taskPanelAutoOpenHandledRef.current = false;
-	}, [agentId, sessionId]);
 
 	const handleStateUpdated = useCallback((value: Record<string, unknown>) => {
 		if (value.tasks_context) {
-			const nextTasksContext = value.tasks_context as TaskContext;
-			const nextSnapshot = JSON.stringify(nextTasksContext);
-			if (nextSnapshot !== tasksContextSnapshotRef.current) {
-				tasksContextSnapshotRef.current = nextSnapshot;
-				setTasksContext(nextTasksContext);
-				if (nextTasksContext.tasks.length > 0 && !taskPanelAutoOpenHandledRef.current) {
-					taskPanelAutoOpenHandledRef.current = true;
-					setPanelLayout((layout) => openPanelInLayout(layout, 'plan'));
-				}
+			const tc = value.tasks_context as TaskContext;
+			setTasksContext(tc);
+			if (tc.tasks?.length && !userDismissedPanelRef.current) {
+				setPanelLayout((layout) => openPanelInLayout(layout, 'plan'));
 			}
 		}
 		if (value.permission_context) {
@@ -314,23 +303,20 @@ export function ChatViewport({ agentId, sessionId, onTeamUpdated }: ChatViewport
 	}, []);
 
 	// Toggle a panel open/closed from the top-bar buttons.
-	const togglePanel = useCallback(
-		(key: PanelKey) => {
-			if (key === 'plan' && panelLayout.some((column) => column.includes(key))) {
-				taskPanelAutoOpenHandledRef.current = true;
+	const togglePanel = useCallback((key: PanelKey) => {
+		setPanelLayout((layout) => {
+			const willClose = layout.some((column) => column.includes(key));
+			if (willClose && key === 'plan') {
+				userDismissedPanelRef.current = true;
 			}
-			setPanelLayout((layout) =>
-				layout.some((column) => column.includes(key))
-					? closePanelInLayout(layout, key)
-					: openPanelInLayout(layout, key),
-			);
-		},
-		[panelLayout],
-	);
+			return willClose ? closePanelInLayout(layout, key) : openPanelInLayout(layout, key);
+		});
+	}, []);
 
-	// Close a panel (driven by the panel's own close button).
 	const closePanel = useCallback((key: PanelKey) => {
-		if (key === 'plan') taskPanelAutoOpenHandledRef.current = true;
+		if (key === 'plan') {
+			userDismissedPanelRef.current = true;
+		}
 		setPanelLayout((layout) => closePanelInLayout(layout, key));
 	}, []);
 
@@ -501,6 +487,7 @@ export function ChatViewport({ agentId, sessionId, onTeamUpdated }: ChatViewport
 	// before `view` repopulates — and an immediate send would post to
 	// a session whose backend config doesn't actually have that model.
 	useEffect(() => {
+		userDismissedPanelRef.current = false;
 		setSelectedModel(null);
 		setSelectedFallbackModel(null);
 		setSelectedTTSModel(null);
@@ -559,7 +546,6 @@ export function ChatViewport({ agentId, sessionId, onTeamUpdated }: ChatViewport
 		const tc = (view.session.state as Record<string, unknown>)?.tasks_context as
 			| TaskContext
 			| undefined;
-		tasksContextSnapshotRef.current = tc ? JSON.stringify(tc) : null;
 		setTasksContext(tc ?? null);
 		setContextUsage(view.session.state.context_usage ?? null);
 	}, [view]);
