@@ -423,6 +423,7 @@ class Agent:
         # Count the current tokens
         kwargs = await self._prepare_model_input()
         estimated_tokens = await self.model.count_tokens(**kwargs)
+        self._update_context_usage(estimated_tokens, cfg)
 
         # Skip if no compression is needed
         threshold = cfg.trigger_ratio * self.model.context_size
@@ -612,6 +613,10 @@ class Agent:
             # Update the context
             self.state.summary = new_summary
             self.state.context = msgs_to_reserve
+
+            kwargs = await self._prepare_model_input()
+            estimated_tokens = await self.model.count_tokens(**kwargs)
+            self._update_context_usage(estimated_tokens, cfg)
 
             logger.info(
                 "[AGENT %s]: The context compression finished.",
@@ -1341,6 +1346,7 @@ class Agent:
         # Get the input arguments for the chat model, including messages and
         # tools
         kwargs = await self._prepare_model_input()
+        system_prompt = kwargs["messages"][0].content
 
         # Call the chat model
         res = await self._call_model(
@@ -1426,6 +1432,11 @@ class Agent:
             list(completed_response.content),
             completed_response.usage,
         )
+        kwargs = await self._prepare_model_input(
+            system_prompt=system_prompt,
+        )
+        estimated_tokens = await self.model.count_tokens(**kwargs)
+        self._update_context_usage(estimated_tokens, self.context_config)
 
         # A thinking-only response is an intermediate reasoning step rather
         # than a user-visible final answer. Keep the ReAct loop running so the
@@ -2772,9 +2783,17 @@ class Agent:
 
         return result
 
-    async def _prepare_model_input(self) -> dict[str, Any]:
+    async def _prepare_model_input(
+        self,
+        system_prompt: str | None = None,
+    ) -> dict[str, Any]:
         """A unified method to prepare the chat model input according to
         the current context.
+
+        Args:
+            system_prompt (`str | None`, optional):
+                The already resolved system prompt. When provided, system
+                prompt middlewares are not re-applied.
 
         Returns:
             `dict[str, Any]`
@@ -2782,7 +2801,12 @@ class Agent:
         """
         # The system prompt
         messages = [
-            SystemMsg(name="system", content=await self._get_system_prompt()),
+            SystemMsg(
+                name="system",
+                content=system_prompt
+                if system_prompt is not None
+                else await self._get_system_prompt(),
+            ),
         ]
         # The compressed summary
         if self.state.summary:
@@ -3003,6 +3027,23 @@ class Agent:
             else:
                 tail.usage.input_tokens += msg_usage.input_tokens
                 tail.usage.output_tokens += msg_usage.output_tokens
+
+    def _update_context_usage(
+        self,
+        current_tokens: int | float,
+        context_config: ContextConfig,
+    ) -> None:
+        """Record the latest context-window usage in agent state."""
+        current = max(0, int(current_tokens))
+        context_window = max(0, int(self.model.context_size))
+        threshold = max(
+            0,
+            int(context_config.trigger_ratio * self.model.context_size),
+        )
+        self.state.context_usage.current_tokens = current
+        self.state.context_usage.compression_threshold_tokens = threshold
+        self.state.context_usage.context_window_tokens = context_window
+        self.state.context_usage.trigger_ratio = context_config.trigger_ratio
 
     def _get_last_msg(self) -> Msg | None:
         """Get the last message in the context that belongs to this agent."""
