@@ -5,6 +5,7 @@ import type {
 	DataBlockStartEvent,
 	DataBlockDeltaEvent,
 	DataBlockEndEvent,
+	ExceedMaxItersEvent,
 	ModelCallEndEvent,
 	ReplyStartEvent,
 	UserConfirmResultEvent,
@@ -18,6 +19,7 @@ import { sessionApi } from '@/api';
 import { chatApi } from '@/api';
 import type { ContextUsage } from '@/api/types';
 import { useAudioManager } from '@/context/AudioContext';
+import { useTranslation } from '@/i18n/useI18n';
 
 /**
  * One pending subagent HITL request, projected from a team *member*
@@ -170,6 +172,7 @@ export function useMessages(
 	}, []);
 
 	const audioManager = useAudioManager();
+	const { t } = useTranslation();
 
 	const optionsRef = useRef(options);
 	useEffect(() => {
@@ -217,6 +220,7 @@ export function useMessages(
 				msgsRef.current = [...msgsRef.current, msg];
 				currentReplyRef.current = msg;
 				clearInterruptTimer();
+				setError(null);
 				setPhase('streaming');
 			} else if (event.type === EventType.MODEL_CALL_END) {
 				const e = event as ModelCallEndEvent;
@@ -226,6 +230,9 @@ export function useMessages(
 				if (currentReplyRef.current) {
 					appendEvent(currentReplyRef.current, event);
 				}
+			} else if (event.type === EventType.EXCEED_MAX_ITERS) {
+				const e = event as ExceedMaxItersEvent;
+				setError(new Error(t('chat.error.exceedMaxIters', { name: e.name })));
 			} else if (event.type === EventType.REPLY_END) {
 				if (currentReplyRef.current) {
 					appendEvent(currentReplyRef.current, event);
@@ -274,7 +281,7 @@ export function useMessages(
 
 			scheduleUpdate();
 		},
-		[scheduleUpdate, audioManager, clearInterruptTimer],
+		[scheduleUpdate, audioManager, clearInterruptTimer, t],
 	);
 
 	// ── Lifecycle: fetch history + open SSE stream ──────────────────
@@ -550,6 +557,7 @@ export function useMessages(
 		loading,
 		phase,
 		error,
+		clearError: () => setError(null),
 		send,
 		deferredInput,
 		deferSend,
