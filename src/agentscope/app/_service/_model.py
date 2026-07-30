@@ -50,8 +50,17 @@ async def get_model(
         if config.parameters
         else None
     )
+
+    stream = config.stream
+    if stream is None:
+        stream = not (
+            credential.type == "openai_credential"
+            and bool(getattr(credential, "base_url", None))
+        )
+
     return model_cls(
         credential=credential,
         model=config.model,
         parameters=parameters,
+        stream=stream,
     )

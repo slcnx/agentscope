@@ -1,23 +1,26 @@
 # -*- coding: utf-8 -*-
 """Credential router — CRUD endpoints for API key credentials."""
-from fastapi import APIRouter, Depends, status
 
+import httpx
+from fastapi import APIRouter, Depends, HTTPException, status
+
+from ...credential import CredentialFactory, ModelDiscoveryError
+from .._service import CredentialView, ResourceAccessService
 from ..access import ResourceKind
 from ..deps import (
     get_current_user_id,
     get_resource_access_service,
     get_storage,
 )
+from ..storage import StorageBase
 from ._schema import (
     CreateCredentialRequest,
     CreateCredentialResponse,
-    ListCredentialsResponse,
     ListCredentialSchemasResponse,
+    ListCredentialsResponse,
+    ListModelsResponse,
     UpdateCredentialRequest,
 )
-from .._service import CredentialView, ResourceAccessService
-from ..storage import StorageBase
-from ...credential import CredentialFactory
 
 credential_router = APIRouter(
     prefix="/credential",
@@ -103,6 +106,29 @@ async def create_credential(
         CredentialFactory.from_dict(body.data),
     )
     return CreateCredentialResponse(credential_id=credential_id)
+
+
+@credential_router.get(
+    "/{credential_id}/models",
+    response_model=ListModelsResponse,
+    summary="List chat models available to a credential",
+)
+async def list_credential_models(
+    credential_id: str,
+    user_id: str = Depends(get_current_user_id),
+    access: ResourceAccessService = Depends(get_resource_access_service),
+) -> ListModelsResponse:
+    """Return the credential's static or provider-discovered chat models."""
+    record = await access.resolve_credential(user_id, credential_id)
+    credential = CredentialFactory.from_dict(record.data)
+    try:
+        models = await credential.list_available_models()
+    except (httpx.HTTPError, ModelDiscoveryError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=("Unable to retrieve models from the credential's provider."),
+        ) from exc
+    return ListModelsResponse(models=models, total=len(models))
 
 
 @credential_router.patch(

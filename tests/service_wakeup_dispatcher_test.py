@@ -292,6 +292,42 @@ class TestWakeupDispatcherDispatch(IsolatedAsyncioTestCase):
 
         self.assertEqual(chat.calls, [])
 
+    async def test_wake_running_session_requeues_until_free(self) -> None:
+        """A wake that arrives after the live run drained its inbox must
+        survive the busy window and run once the session lock releases."""
+        bus = _FakeBus()
+        chat = _FakeChatService()
+        lock_key = MessageBus._SESSION_LOCK_KEY.format(sid="w1")
+        bus._locks.add(lock_key)
+
+        async with WakeupDispatcher(
+            message_bus=bus,
+            storage=_FakeStorage(),
+            chat_service=chat,
+            chat_run_registry=ChatRunRegistry(),
+        ):
+            await bus.queue_push(
+                MessageBusKeys.wakeup_queue(),
+                {
+                    "user_id": "u",
+                    "session_id": "w1",
+                    "agent_id": "wa1",
+                    "kind": MessageBusKeys.WAKEUP_KIND_WAKE,
+                    "input": None,
+                },
+            )
+            await bus.publish(MessageBusKeys.wakeup_signal(), {})
+
+            await asyncio.sleep(0.25)
+            self.assertEqual(chat.calls, [])
+
+            bus._locks.discard(lock_key)
+            await asyncio.wait_for(chat.notify.wait(), timeout=2.0)
+
+        self.assertEqual(len(chat.calls), 1)
+        self.assertEqual(chat.calls[0]["session_id"], "w1")
+        self.assertIsNone(chat.calls[0]["input_msg"])
+
     async def test_malformed_entry_skipped(self) -> None:
         """A wake-up entry missing required fields is logged and skipped,
         not raised; later valid entries still dispatch."""

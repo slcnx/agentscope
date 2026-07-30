@@ -12,6 +12,7 @@ from ._service import (
     ChatService,
     KnowledgeBaseService,
     ResourceAccessService,
+    SettingsService,
     SessionService,
 )
 from ._types import AgentMiddlewareFactory, AgentToolFactory
@@ -81,6 +82,11 @@ async def get_chat_service(request: Request) -> ChatService:
         `ChatService`: The chat service instance stored in ``app.state``.
     """
     return request.app.state.chat_service
+
+
+async def get_settings_service(request: Request) -> SettingsService:
+    """Return the application-wide settings service."""
+    return request.app.state.settings_service
 
 
 async def get_resource_access_service(

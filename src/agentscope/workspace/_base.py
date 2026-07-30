@@ -494,13 +494,27 @@ class WorkspaceBase:
         """
         backend = self.get_backend()
         base = backend.join_path(self._sessions_dir, session_id)
-        path = backend.join_path(base, f"tool_result-{tool_result.id}.txt")
+        file_id = tool_result.id
+        if (
+            not file_id
+            or len(file_id) > 120
+            or file_id in {".", ".."}
+            or any(
+                char not in "abcdefghijklmnopqrstuvwxyz"
+                "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-"
+                for char in file_id
+            )
+        ):
+            digest = hashlib.sha256(file_id.encode("utf-8")).hexdigest()[:24]
+            file_id = f"sha256-{digest}"
+
+        path = backend.join_path(base, f"tool_result-{file_id}.txt")
 
         index = 1
         while await backend.file_exists(path):
             path = backend.join_path(
                 base,
-                f"tool_result-{tool_result.id}({index}).txt",
+                f"tool_result-{file_id}({index}).txt",
             )
             index += 1
 

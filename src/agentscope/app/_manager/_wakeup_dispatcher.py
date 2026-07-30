@@ -12,8 +12,8 @@ funnels through this one serial consumer.
 Each queue entry carries a ``kind`` that selects how a busy session is
 handled:
 
-- ``wake`` (idle-session wake-up, ``input_msg=None``): skipped while the
-  session is already running — the live run will drain the inbox.
+- ``wake`` (idle-session wake-up, ``input_msg=None``): re-queued while the
+  session is running. The live run may already have drained its inbox.
 - ``resume`` (a parked HITL run being fed its result): must *not* be
   skipped while running, because the session is typically still running
   the parked tail at trigger time. It is re-queued after a short backoff
@@ -51,11 +51,10 @@ _RESUME_INPUT_ADAPTER: TypeAdapter = TypeAdapter(
     UserConfirmResultEvent | ExternalExecutionResultEvent | UserInterruptEvent,
 )
 
-# Delay before re-queuing a ``resume`` trigger whose target session is
-# still running (the parked run is finishing and about to free its
-# lock). Short enough to feel instant to the user, long enough to avoid
-# a hot re-enqueue loop while the lock is held.
-_RESUME_RETRY_BACKOFF_SECS = 0.1
+# Delay before re-queuing a trigger whose target session is still running.
+# Short enough to feel instant to the user, long enough to avoid a hot
+# re-enqueue loop while the lock is held.
+_TRIGGER_RETRY_BACKOFF_SECS = 0.1
 
 
 class WakeupDispatcher:
@@ -101,10 +100,13 @@ class WakeupDispatcher:
         self._chat_service = chat_service
         self._registry = chat_run_registry
         self._task: asyncio.Task | None = None
-        # Detached backoff timers for deferred ``resume`` re-enqueues.
+        # Detached backoff timers for deferred trigger re-enqueues.
         # Held so they are not garbage-collected mid-sleep and can be
         # cancelled on shutdown.
         self._retry_tasks: set[asyncio.Task] = set()
+        # Wake triggers have no unique payload. Coalesce retries per session
+        # so concurrent inbox messages do not cause redundant empty runs.
+        self._wake_retry_sessions: set[str] = set()
 
     async def __aenter__(self) -> Self:
         """Start the dispatcher loop and wait until its bus
@@ -137,6 +139,7 @@ class WakeupDispatcher:
             except asyncio.CancelledError:
                 pass
         self._retry_tasks.clear()
+        self._wake_retry_sessions.clear()
         if self._task is None:
             return
         self._task.cancel()
@@ -256,18 +259,15 @@ class WakeupDispatcher:
         if await self._bus.is_locked(
             MessageBusKeys.session_lock(session_id),
         ):
-            if is_resume:
-                # The session is busy finishing its parked tail. Do NOT
-                # drop the resume — re-queue it after a short backoff so
-                # it lands once the parked run releases its lock.
-                self._schedule_resume_retry(
-                    user_id,
-                    session_id,
-                    agent_id,
-                    input_msg,
-                )
-            # ``wake`` triggers are safe to drop while running — the
-            # live run drains the inbox itself.
+            # The current run may already have drained its inbox. Preserve
+            # both wake and resume triggers across the busy window.
+            self._schedule_retry(
+                user_id,
+                session_id,
+                agent_id,
+                kind,
+                input_msg,
+            )
             return
 
         # Orphan guard: the queue is unaware of session lifecycle. A
@@ -303,38 +303,33 @@ class WakeupDispatcher:
                 name=f"{kind}-run:{session_id}",
             )
         except RuntimeError:
-            # A local run was registered between the running-check and
-            # the spawn. For ``wake`` that run will drain the inbox; for
-            # ``resume`` re-queue so the result is not lost.
-            if is_resume:
-                self._schedule_resume_retry(
-                    user_id,
-                    session_id,
-                    agent_id,
-                    input_msg,
-                )
-            else:
-                logger.debug(
-                    "WakeupDispatcher: skipping wake trigger for session "
-                    "%s; a local run is already registered.",
-                    session_id,
-                )
+            # A local run was registered between the lock check and spawn.
+            # Re-queue because that run may already have drained its inbox.
+            self._schedule_retry(
+                user_id,
+                session_id,
+                agent_id,
+                kind,
+                input_msg,
+            )
 
-    def _schedule_resume_retry(
+    def _schedule_retry(
         self,
         user_id: str,
         session_id: str,
         agent_id: str,
+        kind: str,
         input_msg: UserConfirmResultEvent
         | ExternalExecutionResultEvent
         | None,
     ) -> None:
-        """Re-enqueue a ``resume`` trigger after a short backoff.
+        """Re-enqueue a busy-session trigger after a short backoff.
 
-        Spawns a detached timer that sleeps, then re-enqueues the resume
+        Spawns a detached timer that sleeps, then re-enqueues the trigger
         (which re-fires the signal, re-driving the drain). This keeps the
-        resume alive across the window where the parked run still holds
-        the session lock, without a hot re-enqueue loop.
+        trigger alive while another run holds the session lock, without a
+        hot re-enqueue loop. Wake retries are coalesced per session because
+        their only purpose is to drain the shared inbox.
 
         Args:
             user_id (`str`):
@@ -343,33 +338,44 @@ class WakeupDispatcher:
                 The session to resume.
             agent_id (`str`):
                 The agent that owns the session.
+            kind (`str`):
+                Trigger kind to redeliver.
             input_msg:
                 The parsed input event to redeliver.
         """
+        is_wake = kind == MessageBusKeys.WAKEUP_KIND_WAKE
+        if is_wake and session_id in self._wake_retry_sessions:
+            return
+        if is_wake:
+            self._wake_retry_sessions.add(session_id)
 
         async def _retry() -> None:
             try:
-                await asyncio.sleep(_RESUME_RETRY_BACKOFF_SECS)
+                await asyncio.sleep(_TRIGGER_RETRY_BACKOFF_SECS)
                 await enqueue_run_trigger(
                     self._bus,
                     user_id=user_id,
                     session_id=session_id,
                     agent_id=agent_id,
-                    kind=MessageBusKeys.WAKEUP_KIND_RESUME,
+                    kind=kind,
                     inputs=input_msg,
                 )
             except asyncio.CancelledError:
                 pass
             except Exception:  # pylint: disable=broad-except
                 logger.exception(
-                    "WakeupDispatcher: failed to re-enqueue resume trigger "
-                    "for session %s.",
+                    "WakeupDispatcher: failed to re-enqueue %s trigger for "
+                    "session %s.",
+                    kind,
                     session_id,
                 )
+            finally:
+                if is_wake:
+                    self._wake_retry_sessions.discard(session_id)
 
         task = asyncio.create_task(
             _retry(),
-            name=f"resume-retry:{session_id}",
+            name=f"{kind}-retry:{session_id}",
         )
         self._retry_tasks.add(task)
         task.add_done_callback(self._retry_tasks.discard)

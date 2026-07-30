@@ -1,10 +1,15 @@
 import type { PermissionContext } from '@agentscope-ai/agentscope/permission';
 import type { TaskContext } from '@agentscope-ai/agentscope/state';
 import { BookText, ChevronDown, Database, ListTodo, PanelRight, ShieldCheck } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import type { ChatModelConfig, SessionKnowledgeConfig, TTSModelConfig } from '@/api';
-import { sessionApi } from '@/api';
+import type {
+	ChatModelConfig,
+	PermissionMode,
+	SessionKnowledgeConfig,
+	TTSModelConfig,
+} from '@/api';
+import { sessionApi, settingsApi } from '@/api';
 import MCPSvg from '@/assets/images/mcp.svg?react';
 import { ChatContent } from '@/components/chat/ChatContent.tsx';
 import { SubagentHitlCard } from '@/components/chat/SubagentHitlCard';
@@ -138,7 +143,9 @@ export function ChatViewport({ agentId, sessionId, onTeamUpdated }: ChatViewport
 	const [selectedTTSModel, setSelectedTTSModel] = useState<TTSModelConfig | null>(null);
 	const [selectedKnowledgeConfig, setSelectedKnowledgeConfig] =
 		useState<SessionKnowledgeConfig | null>(null);
-	const [selectedPermissionMode, setSelectedPermissionMode] = useState<string>('default');
+	const [selectedPermissionMode, setSelectedPermissionMode] = useState<PermissionMode>('default');
+	const [permissionModeUpdating, setPermissionModeUpdating] = useState(false);
+	const [globalBypass, setGlobalBypass] = useState(false);
 	const [credentialOpen, setCredentialOpen] = useState(false);
 	const [credentialRefetchTrigger, setCredentialRefetchTrigger] = useState(0);
 	const [tasksContext, setTasksContext] = useState<TaskContext | null>(null);
@@ -161,6 +168,25 @@ export function ChatViewport({ agentId, sessionId, onTeamUpdated }: ChatViewport
 			onTeamUpdated: handleTeamUpdated,
 			onStateUpdated: handleStateUpdated,
 		});
+	const previousPhaseRef = useRef(phase);
+
+	useEffect(() => {
+		if (previousPhaseRef.current === phase) return;
+		previousPhaseRef.current = phase;
+		if (!agentId || !sessionId) return;
+
+		if (phase === 'streaming') {
+			handleTeamUpdated();
+			return;
+		}
+		if (phase !== 'idle') return;
+
+		// REPLY_END reaches the SSE client just before the backend persists
+		// the final message and releases the session lock. Refresh after that
+		// short window so the sidebar receives completed/failed, not running.
+		const timer = window.setTimeout(handleTeamUpdated, 250);
+		return () => window.clearTimeout(timer);
+	}, [agentId, sessionId, phase, handleTeamUpdated]);
 	const {
 		mcps,
 		loading: mcpsLoading,
@@ -173,6 +199,19 @@ export function ChatViewport({ agentId, sessionId, onTeamUpdated }: ChatViewport
 	} = useWorkspace(agentId, sessionId);
 	const { knowledgeBases, loading: knowledgeBasesLoading } = useKnowledgeBases();
 	const { schema: kbMiddlewareSchema } = useKnowledgeBaseMiddlewareSchema();
+
+	useEffect(() => {
+		let active = true;
+		settingsApi
+			.get()
+			.then((settings) => {
+				if (active) setGlobalBypass(settings.global_bypass);
+			})
+			.catch(() => undefined);
+		return () => {
+			active = false;
+		};
+	}, []);
 
 	// Toggle a panel open/closed from the top-bar buttons.
 	const togglePanel = useCallback((key: PanelKey) => {
@@ -454,7 +493,7 @@ export function ChatViewport({ agentId, sessionId, onTeamUpdated }: ChatViewport
 	useEffect(() => {
 		if (!view) return;
 		const mode = (view.session.state?.permission_context as Record<string, unknown>)
-			?.mode as string;
+			?.mode as PermissionMode;
 		setSelectedPermissionMode(mode ?? 'default');
 	}, [sessionId, view]);
 
@@ -514,11 +553,19 @@ export function ChatViewport({ agentId, sessionId, onTeamUpdated }: ChatViewport
 	 *
 	 * @param mode - New permission mode (e.g. `default`, `explore`).
 	 */
-	const handlePermissionModeChange = async (mode: string) => {
-		setSelectedPermissionMode(mode);
+	const handlePermissionModeChange = async (mode: PermissionMode) => {
 		if (!sessionId || !agentId) return;
-		await sessionApi.update(sessionId, agentId, { permission_mode: mode });
-		await refetchSessions();
+		setPermissionModeUpdating(true);
+		try {
+			await sessionApi.update(sessionId, agentId, { permission_mode: mode });
+			setSelectedPermissionMode(mode);
+			await refetchSessions();
+		} catch {
+			// The API client already reports the failure. Keep the last
+			// server-confirmed mode visible instead of showing a false success.
+		} finally {
+			setPermissionModeUpdating(false);
+		}
 	};
 
 	return (
@@ -551,8 +598,10 @@ export function ChatViewport({ agentId, sessionId, onTeamUpdated }: ChatViewport
 								</div>
 								<div id="tour-permission-mode" className="flex flex-row gap-x-1">
 									<PermissionModeSelect
-										value={selectedPermissionMode}
-										disabled={!sessionId}
+										value={globalBypass ? 'bypass' : selectedPermissionMode}
+										disabled={
+											!sessionId || globalBypass || permissionModeUpdating
+										}
 										onChange={handlePermissionModeChange}
 									/>
 									<DropdownMenu>

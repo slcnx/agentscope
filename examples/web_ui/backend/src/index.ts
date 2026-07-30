@@ -2,6 +2,7 @@ import express from 'express';
 import cors from 'cors';
 
 const app = express();
+const HOST = process.env.HOST || '127.0.0.1';
 const PORT = process.env.PORT || 3000;
 
 app.use(cors());
@@ -11,6 +12,6 @@ app.get('/api/health', (_req, res) => {
 	res.json({ status: 'ok' });
 });
 
-app.listen(PORT, () => {
-	console.log(`Server running on http://localhost:${PORT}`);
+app.listen(Number(PORT), HOST, () => {
+	console.log(`Server running on http://${HOST}:${PORT}`);
 });

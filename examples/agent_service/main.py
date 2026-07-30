@@ -7,7 +7,7 @@ from fastapi.middleware import Middleware
 from fastapi.middleware.cors import CORSMiddleware
 
 from agentscope.app import create_app, SubAgentTemplate
-from agentscope.app.message_bus import InMemoryMessageBus
+from agentscope.app.message_bus import RedisMessageBus
 from agentscope.app.rag.knowledge_base_manager import CollectionPerKbManager
 from agentscope.app.storage import RedisStorage
 from agentscope.app.workspace_manager import LocalWorkspaceManager
@@ -15,12 +15,24 @@ from agentscope.mcp import MCPClient, StdioMCPConfig, HttpMCPConfig
 from agentscope.permission import PermissionContext, PermissionMode
 from agentscope.rag import QdrantStore
 
+from mcp_defaults import (
+    PLAYWRIGHT_MCP_ARGS,
+    migrate_playwright_mcp_configs,
+)
+
+
+workspace_basedir = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)),
+    "workspaces",
+)
+migrate_playwright_mcp_configs(workspace_basedir)
+
 default_mcps = [
     MCPClient(
         name="browser-use",
         mcp_config=StdioMCPConfig(
             command="npx",
-            args=["@playwright/mcp@latest"],
+            args=PLAYWRIGHT_MCP_ARGS.copy(),
         ),
         is_stateful=True,
     ),
@@ -39,29 +51,22 @@ if os.getenv("AMAP_API_KEY"):
     )
 
 storage = RedisStorage(
-    host="localhost",
-    port=6379,
+    host=os.getenv("AGENTSCOPE_REDIS_HOST", "127.0.0.1"),
+    port=int(os.getenv("AGENTSCOPE_REDIS_PORT", "6379")),
+)
+
+message_bus = RedisMessageBus(
+    host=os.getenv("AGENTSCOPE_REDIS_HOST", "127.0.0.1"),
+    port=int(os.getenv("AGENTSCOPE_REDIS_PORT", "6379")),
 )
 
 vector_store = QdrantStore(location=":memory:")
 
 app = create_app(
     storage=storage,
-    message_bus=InMemoryMessageBus(),
-    # -- To use a Redis-backed message bus instead (recommended for
-    # -- multi-process / production deployments), uncomment the lines
-    # -- below and replace the InMemoryMessageBus() above:
-    #
-    # from agentscope.app.message_bus import RedisMessageBus
-    # message_bus=RedisMessageBus(
-    #     host="localhost",
-    #     port=6379,
-    # ),
+    message_bus=message_bus,
     workspace_manager=LocalWorkspaceManager(
-        basedir=os.path.join(
-            os.path.dirname(os.path.abspath(__file__)),
-            "workspaces",
-        ),
+        basedir=workspace_basedir,
         # The default MCP servers that will be added into the workspace
         default_mcps=default_mcps,
     ),
@@ -113,7 +118,10 @@ so anything you want them to see MUST be sent through `TeamSay`.""",
     extra_middlewares=[
         Middleware(
             CORSMiddleware,
-            allow_origins=["*"],
+            allow_origins=os.getenv(
+                "AGENTSCOPE_CORS_ORIGINS",
+                "http://127.0.0.1:5173,http://localhost:5173",
+            ).split(","),
             allow_methods=["*"],
             allow_headers=["*"],
         ),
@@ -125,7 +133,7 @@ if __name__ == "__main__":
     # Start the service
     uvicorn.run(
         "main:app",
-        host="0.0.0.0",
-        port=8000,
-        reload=True,
+        host=os.getenv("AGENTSCOPE_HOST", "127.0.0.1"),
+        port=int(os.getenv("AGENTSCOPE_PORT", "8000")),
+        reload=os.getenv("AGENTSCOPE_RELOAD", "false").lower() == "true",
     )

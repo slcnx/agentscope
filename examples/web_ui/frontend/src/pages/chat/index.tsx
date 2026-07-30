@@ -18,6 +18,7 @@ import { DeleteDialog } from '@/components/dialog/DeleteDialog';
 import { EditAgentDialog } from '@/components/dialog/EditAgentDialog';
 import { RenameSessionDialog } from '@/components/dialog/RenameSessionDialog';
 import { AgentSelect } from '@/components/select/AgentSelect';
+import { SessionStatusIndicator } from '@/components/session/SessionStatusIndicator';
 import { TeamSidebar } from '@/components/team/TeamSidebar';
 import { ChatTourController } from '@/components/tour/ChatTourController';
 import { Button } from '@/components/ui/button';
@@ -309,6 +310,10 @@ const ChatPageInner = () => {
 													<span className="truncate">
 														{session.config.name || session.id}
 													</span>
+													<SessionStatusIndicator
+														status={view.status}
+														className="ml-auto mr-5"
+													/>
 												</SidebarMenuButton>
 												<SidebarMenuAction showOnHover>
 													<DropdownMenu>
@@ -359,7 +364,11 @@ const ChatPageInner = () => {
 			 * row highlighting.
 			 */}
 			{currentView?.team && effectiveSessionId && (
-				<TeamSidebar team={currentView.team} currentSessionId={effectiveSessionId} />
+				<TeamSidebar
+					team={currentView.team}
+					currentSessionId={effectiveSessionId}
+					leaderStatus={currentView.status}
+				/>
 			)}
 			<div className="flex flex-1 min-w-0">
 				<ChatViewport

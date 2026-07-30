@@ -15,6 +15,7 @@ from ..deps import (
     get_message_bus,
     get_resource_access_service,
     get_session_service,
+    get_settings_service,
     get_storage,
     get_workspace_manager,
 )
@@ -37,6 +38,7 @@ from .._service import (
     ChatService,
     SessionService,
     SessionProjection,
+    SettingsService,
     SubagentHitlProjector,
 )
 from ..storage import (
@@ -49,6 +51,7 @@ from ..storage import (
     TeamRecord,
 )
 from ...message import ToolCallState
+from ...permission import PermissionMode
 from ..storage._utils import _ensure_team_members
 from ...event import CustomEvent
 from ..workspace_manager import WorkspaceManagerBase
@@ -56,6 +59,7 @@ from ..workspace_manager import WorkspaceManagerBase
 
 async def _build_team_detail(
     storage: StorageBase,
+    message_bus: MessageBus,
     user_id: str,
     team: TeamRecord,
 ) -> TeamDetailResponse:
@@ -96,6 +100,19 @@ async def _build_team_detail(
         agent = await storage.get_agent(member.owner_id, member.agent_id)
         if agent is None:
             continue
+        member_session = await storage.get_session(
+            member.owner_id,
+            member.agent_id,
+            member.session_id,
+        )
+        member_status = None
+        if member_session is not None:
+            member_status = SessionService.derive_status(
+                member_session.state.context,
+                is_running=await message_bus.is_locked(
+                    MessageBusKeys.session_lock(member.session_id),
+                ),
+            )
         # Use the member's team-scoped session id directly; an invited
         # agent has multiple sessions and only ``member.session_id``
         # belongs to this team. A member whose owner is not the current
@@ -109,6 +126,7 @@ async def _build_team_detail(
                     },
                 ),
                 session_id=member.session_id,
+                status=member_status,
             ),
         )
 
@@ -241,14 +259,20 @@ async def list_sessions(
             if team_record is not None:
                 team_detail = await _build_team_detail(
                     storage,
+                    message_bus,
                     user_id,
                     team_record,
                 )
+        is_running = await message_bus.is_locked(
+            MessageBusKeys.session_lock(session.id),
+        )
         views.append(
             SessionView(
                 session=session,
-                is_running=await message_bus.is_locked(
-                    MessageBusKeys.session_lock(session.id),
+                is_running=is_running,
+                status=SessionService.derive_status(
+                    session.state.context,
+                    is_running=is_running,
                 ),
                 team=team_detail,
             ),
@@ -431,6 +455,7 @@ async def update_session(
     user_id: str = Depends(get_current_user_id),
     storage: StorageBase = Depends(get_storage),
     access: ResourceAccessService = Depends(get_resource_access_service),
+    settings_service: SettingsService = Depends(get_settings_service),
 ) -> SessionRecord:
     """Update the model configuration of an existing session.
 
@@ -489,7 +514,7 @@ async def update_session(
         exclude={"permission_mode"},
     )
 
-    return await storage.upsert_session(
+    updated = await storage.upsert_session(
         user_id=user_id,
         agent_id=agent_id,
         config=SessionConfig.model_validate(
@@ -498,6 +523,9 @@ async def update_session(
         state=updated_state,
         session_id=session_id,
     )
+    if body.permission_mode == PermissionMode.BYPASS:
+        await settings_service.resume_bypassed_session(user_id, updated)
+    return updated
 
 
 # ----------------------------------------------------------------------

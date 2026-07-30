@@ -1,7 +1,7 @@
-import { Eye, EyeOff, Plus, Pencil, Trash2 } from 'lucide-react';
+import { Eye, EyeOff, Plus, Pencil, RefreshCw, Trash2 } from 'lucide-react';
 import { useState, useEffect, useCallback } from 'react';
 
-import { credentialApi, modelApi, ttsModelApi } from '@/api';
+import { credentialApi, ttsModelApi } from '@/api';
 import type { CredentialView, CredentialSchema, ModelCard, TTSModelCard } from '@/api';
 import { InputTypeBadges } from '@/components/badge/InputTypeBadges';
 import { CreateCredentialDialog } from '@/components/dialog/CreateCredentialDialog';
@@ -163,28 +163,39 @@ function DetailPanel({ credential, schema, onEdit, onDelete }: DetailPanelProps)
 	const [models, setModels] = useState<ModelCard[]>([]);
 	const [ttsModels, setTtsModels] = useState<TTSModelCard[]>([]);
 	const [modelsLoading, setModelsLoading] = useState(false);
+	const [modelsError, setModelsError] = useState<string | null>(null);
 
 	const type = credential.data.type as string | undefined;
 
-	useEffect(() => {
+	const loadModels = useCallback(async () => {
 		if (!type) return;
 		setModelsLoading(true);
-		Promise.all([
-			modelApi
-				.list(type)
-				.then((res) => res.models)
-				.catch(() => [] as ModelCard[]),
-			ttsModelApi
-				.list(type)
-				.then((res) => res.models)
-				.catch(() => [] as TTSModelCard[]),
-		])
-			.then(([chatModels, tts]) => {
-				setModels(chatModels);
-				setTtsModels(tts);
-			})
-			.finally(() => setModelsLoading(false));
-	}, [credential.id, type]);
+		setModelsError(null);
+		const ttsPromise = ttsModelApi
+			.list(type)
+			.then((res) => res.models)
+			.catch(() => [] as TTSModelCard[]);
+		try {
+			const [chatResponse, tts] = await Promise.all([
+				credentialApi.listModels(credential.id),
+				ttsPromise,
+			]);
+			setModels(chatResponse.models);
+			setTtsModels(tts);
+		} catch (error) {
+			setModels([]);
+			setTtsModels(await ttsPromise);
+			setModelsError(
+				error instanceof Error ? error.message : t('credential.modelLoadFailed'),
+			);
+		} finally {
+			setModelsLoading(false);
+		}
+	}, [credential.id, t, type]);
+
+	useEffect(() => {
+		void loadModels();
+	}, [loadModels]);
 
 	// Fields to display: use schema properties order, skip id/type/const fields
 	const displayFields = schema
@@ -270,15 +281,38 @@ function DetailPanel({ credential, schema, onEdit, onDelete }: DetailPanelProps)
 
 			{/* Available Models */}
 			<div className="flex flex-col gap-y-4">
-				<h3 className="text-sm font-semibold">
-					{t('credential.availableModels')}({models.length})
-				</h3>
+				<div className="flex items-center justify-between gap-3">
+					<h3 className="text-sm font-semibold">
+						{t('credential.availableModels')} ({models.length})
+					</h3>
+					<Button
+						size="icon-sm"
+						variant="ghost"
+						onClick={() => void loadModels()}
+						disabled={modelsLoading}
+						tooltip={t('credential.refreshModels')}
+						aria-label={t('credential.refreshModels')}
+					>
+						<RefreshCw className={modelsLoading ? 'animate-spin' : undefined} />
+					</Button>
+				</div>
 				{modelsLoading ? (
 					<div className="grid grid-cols-2 xl:grid-cols-3 gap-3">
 						{Array.from({ length: 4 }).map((_, i) => (
 							<Skeleton key={i} className="h-20 rounded-lg" />
 						))}
 					</div>
+				) : modelsError ? (
+					<Empty className="border-none py-6">
+						<EmptyHeader>
+							<EmptyTitle>{t('credential.modelLoadFailed')}</EmptyTitle>
+							<EmptyDescription>{modelsError}</EmptyDescription>
+						</EmptyHeader>
+						<Button variant="outline" onClick={() => void loadModels()}>
+							<RefreshCw />
+							{t('credential.retryModels')}
+						</Button>
+					</Empty>
 				) : models.length === 0 ? (
 					<Empty className="border-none py-6">
 						<EmptyHeader>

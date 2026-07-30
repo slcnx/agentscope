@@ -16,6 +16,7 @@ from ._router import (
     tts_model_router,
     schedule_router,
     session_router,
+    settings_router,
     workspace_router,
 )
 from ._types import AgentMiddlewareFactory, AgentToolFactory, SubAgentTemplate
@@ -261,6 +262,7 @@ def create_app(
         knowledge_base_router,
         schedule_router,
         session_router,
+        settings_router,
         workspace_router,
         model_router,
         tts_model_router,
