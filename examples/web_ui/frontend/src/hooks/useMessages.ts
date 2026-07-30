@@ -90,6 +90,21 @@ export type ReplyPhase = 'idle' | 'streaming' | 'interrupting';
 const INTERRUPT_TIMEOUT_MS = 10_000;
 
 /**
+ * Maximum silence window during an in-flight ``streaming`` reply. When the
+ * backend produces no ``AgentEvent`` for this many milliseconds while a reply
+ * is still open (unhandled LLM exception, crashed worker process, dropped
+ * network packet on the SSE connection), the frontend falls back to ``idle``
+ * and surfaces a descriptive error so the spinner / Stop button do not stick
+ * indefinitely (issue #2110).
+ *
+ * The value is intentionally generous at 45 s because long tool calls (e.g.
+ * web search, code sandbox, or a slow LLM ``n`` parameter run) are legitimately
+ * silent for 10 s – 30 s. Short values would false-positive stall-detect
+ * running requests.
+ */
+const STALL_TIMEOUT_MS = 45_000;
+
+/**
  * Manages messages for a single ``(agentId, sessionId)`` pair.
  *
  * Event delivery has two independent channels:
@@ -169,6 +184,8 @@ export function useMessages(
 	// Timer that reverts ``interrupting`` back to ``idle`` if the
 	// terminating REPLY_END never arrives (dropped SSE frame, etc.).
 	const interruptTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	// Timer that recovers an in-flight reply when the event stream goes silent.
+	const stallTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	// Stable reference to the ``send`` callback so that ``processEvent``
 	// can access it without a stale closure when auto-flushing deferred
 	// input on REPLY_END.
@@ -185,6 +202,13 @@ export function useMessages(
 		if (interruptTimerRef.current !== null) {
 			clearTimeout(interruptTimerRef.current);
 			interruptTimerRef.current = null;
+		}
+	}, []);
+
+	const clearStallTimer = useCallback(() => {
+		if (stallTimerRef.current !== null) {
+			clearTimeout(stallTimerRef.current);
+			stallTimerRef.current = null;
 		}
 	}, []);
 
@@ -218,6 +242,7 @@ export function useMessages(
 
 	const reportReplyFailure = useCallback(
 		(message: string, offerRefresh = false) => {
+			clearStallTimer();
 			finalizeCurrentReply(ReplyFinishedReason.ERROR);
 			audioManager?.stopLivePlayback();
 			setError(new Error(message));
@@ -232,8 +257,20 @@ export function useMessages(
 				toast.error(message);
 			}
 		},
-		[audioManager, finalizeCurrentReply, t],
+		[audioManager, clearStallTimer, finalizeCurrentReply, t],
 	);
+
+	/** Restart the recovery timer whenever an in-flight reply makes progress. */
+	const restartStallTimer = useCallback(() => {
+		clearStallTimer();
+		stallTimerRef.current = setTimeout(() => {
+			stallTimerRef.current = null;
+			reportReplyFailure(
+				`The backend stopped producing events for ${STALL_TIMEOUT_MS / 1000}s` +
+					' during this chat run. Please retry your message.',
+			);
+		}, STALL_TIMEOUT_MS);
+	}, [clearStallTimer, reportReplyFailure]);
 
 	/** Apply a single AgentEvent to the in-progress reply. */
 	const processEvent = useCallback(
@@ -266,7 +303,6 @@ export function useMessages(
 			}
 			if (event.type === EventType.REPLY_START) {
 				audioManager?.stopAllPlayback();
-				setError(null);
 				const e = event as ReplyStartEvent;
 				const msg = AssistantMsg({ id: e.reply_id, name: e.name, content: [] });
 				msgsRef.current = [...msgsRef.current, msg];
@@ -274,6 +310,7 @@ export function useMessages(
 				clearInterruptTimer();
 				setError(null);
 				setPhase('streaming');
+				restartStallTimer();
 			} else if (event.type === EventType.MODEL_CALL_END) {
 				const e = event as ModelCallEndEvent;
 				optionsRef.current?.onContextUsageUpdated?.({
@@ -282,15 +319,18 @@ export function useMessages(
 				if (currentReplyRef.current) {
 					appendEvent(currentReplyRef.current, event);
 				}
+				restartStallTimer();
 			} else if (event.type === EventType.EXCEED_MAX_ITERS) {
 				const e = event as ExceedMaxItersEvent;
 				setError(new Error(t('chat.error.exceedMaxIters', { name: e.name })));
+				restartStallTimer();
 			} else if (event.type === EventType.REPLY_END) {
 				if (currentReplyRef.current) {
 					appendEvent(currentReplyRef.current, event);
 				}
 				currentReplyRef.current = null;
 				clearInterruptTimer();
+				clearStallTimer();
 				setPhase('idle');
 				// Flush any deferred user input that was queued during
 				// the just-completed reply.  Read-and-clear via a ref
@@ -306,6 +346,7 @@ export function useMessages(
 				}
 			} else if (currentReplyRef.current) {
 				appendEvent(currentReplyRef.current, event);
+				restartStallTimer();
 			}
 
 			// Route streaming audio DataBlocks to the audio manager. They still
@@ -333,7 +374,15 @@ export function useMessages(
 
 			scheduleUpdate();
 		},
-		[scheduleUpdate, audioManager, clearInterruptTimer, reportReplyFailure, t],
+		[
+			scheduleUpdate,
+			audioManager,
+			clearInterruptTimer,
+			clearStallTimer,
+			reportReplyFailure,
+			restartStallTimer,
+			t,
+		],
 	);
 
 	// ── Lifecycle: fetch history + open SSE stream ──────────────────
@@ -348,6 +397,7 @@ export function useMessages(
 		setLoadingMore(false);
 		setError(null);
 		clearInterruptTimer();
+		clearStallTimer();
 		setPhase('idle');
 		setSubagentHitl([]);
 		audioManager?.disposeAll();
@@ -385,6 +435,9 @@ export function useMessages(
 						// arrive without a fresh REPLY_START) apply to
 						// the right msg.
 						currentReplyRef.current = tail ?? null;
+					}
+					if (is_running && !hasPendingToolCall(tail)) {
+						restartStallTimer();
 					}
 				} else if (tail?.role === 'assistant' && !tail.finished_at) {
 					// The server is idle, so an unfinished non-HITL tail can only
@@ -427,6 +480,7 @@ export function useMessages(
 			abortRef.current = null;
 			deferredRef.current = null;
 			clearInterruptTimer();
+			clearStallTimer();
 		};
 	}, [
 		agentId,
@@ -435,7 +489,9 @@ export function useMessages(
 		processEvent,
 		audioManager,
 		clearInterruptTimer,
+		clearStallTimer,
 		reportReplyFailure,
+		restartStallTimer,
 		t,
 	]);
 
@@ -594,6 +650,7 @@ export function useMessages(
 		// click) leave the phase alone.
 		setPhase((prev) => (prev === 'streaming' ? 'interrupting' : prev));
 		clearInterruptTimer();
+		clearStallTimer();
 		interruptTimerRef.current = setTimeout(() => {
 			interruptTimerRef.current = null;
 			finalizeCurrentReply(ReplyFinishedReason.INTERRUPTED);
@@ -604,7 +661,7 @@ export function useMessages(
 			finalizeCurrentReply(ReplyFinishedReason.ERROR);
 			setError(e as Error);
 		}
-	}, [agentId, sessionId, clearInterruptTimer, finalizeCurrentReply]);
+	}, [agentId, sessionId, clearInterruptTimer, clearStallTimer, finalizeCurrentReply]);
 
 	/**
 	 * Confirm or deny a tool call that a *team member* is awaiting,
