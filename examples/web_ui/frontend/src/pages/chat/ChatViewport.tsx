@@ -229,12 +229,22 @@ export function ChatViewport({ agentId, sessionId, onTeamUpdated }: ChatViewport
 		setContextUsage((current) => (current ? { ...current, ...usage } : null));
 	}, []);
 
-	const { msgs, phase, send, onUserConfirm, onSubagentConfirm, subagentHitl, interrupt } =
-		useMessages(agentId, sessionId, {
-			onTeamUpdated: handleTeamUpdated,
-			onStateUpdated: handleStateUpdated,
-			onContextUsageUpdated: handleContextUsageUpdated,
-		});
+	const {
+		msgs,
+		phase,
+		send,
+		deferredInput,
+		deferSend,
+		cancelDefer,
+		onUserConfirm,
+		onSubagentConfirm,
+		subagentHitl,
+		interrupt,
+	} = useMessages(agentId, sessionId, {
+		onTeamUpdated: handleTeamUpdated,
+		onStateUpdated: handleStateUpdated,
+		onContextUsageUpdated: handleContextUsageUpdated,
+	});
 	const previousPhaseRef = useRef(phase);
 
 	useEffect(() => {
@@ -311,7 +321,25 @@ export function ChatViewport({ agentId, sessionId, onTeamUpdated }: ChatViewport
 	 *
 	 * @param config - New attachment, or `null` to detach all.
 	 */
-	const handleKnowledgeConfigChange = useCallback(
+	/**
+	 * Deferred send wrapper: when the agent is actively replying
+	 * (``phase === 'streaming'``) and the user sends input, cache it
+	 * locally for auto-flush on ReplyEndEvent. Otherwise send immediately.
+	 *
+	 * @param blocks - The content blocks to send (now or later).
+	 */
+	const handleSend = useCallback(
+		(blocks: import('@agentscope-ai/agentscope/message').ContentBlock[]) => {
+			if (phase === 'streaming') {
+				deferSend(blocks);
+			} else {
+				send(blocks);
+			}
+		},
+		[phase, deferSend, send],
+	);
+
+		const handleKnowledgeConfigChange = useCallback(
 		async (config: SessionKnowledgeConfig | null) => {
 			if (!sessionId || !agentId) return;
 			setSelectedKnowledgeConfig(config);
@@ -736,9 +764,11 @@ export function ChatViewport({ agentId, sessionId, onTeamUpdated }: ChatViewport
 									msgs={msgs}
 									phase={phase}
 									disabled={selectedModel === null}
-									onSend={send}
+									onSend={handleSend}
 									onUserConfirm={onUserConfirm}
 									onInterrupt={interrupt}
+									deferredInput={deferredInput}
+									onCancelDefer={cancelDefer}
 									footerSlot={
 										subagentHitl.length > 0 ? (
 											<SubagentHitlCard

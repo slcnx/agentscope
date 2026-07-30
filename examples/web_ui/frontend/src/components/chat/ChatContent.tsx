@@ -54,6 +54,10 @@ interface ChatContentProps {
 	allowedInputTypes: string[];
 	/** @see TextInputProps.fileProcessor */
 	fileProcessor: (file: File) => Promise<ContentBlock | null>;
+	/** @see TextInputProps.deferredInput */
+	deferredInput?: ContentBlock[] | null;
+	/** @see TextInputProps.onCancelDefer */
+	onCancelDefer?: () => void;
 }
 
 const ChatContentComponent: React.FC<ChatContentProps> = ({
@@ -68,6 +72,8 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 	footerSlot,
 	allowedInputTypes,
 	fileProcessor,
+	deferredInput,
+	onCancelDefer,
 }) => {
 	const { t } = useTranslation();
 	const isEmpty = msgs.length === 0;
@@ -144,6 +150,8 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 					fileProcessor={fileProcessor}
 					phase={phase}
 					onInterrupt={onInterrupt}
+					deferredInput={deferredInput}
+					onCancelDefer={onCancelDefer}
 				/>{' '}
 			</div>
 		</div>
