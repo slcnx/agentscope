@@ -4,7 +4,7 @@ import {
 	type Msg,
 	type ToolCallBlock,
 } from '@agentscope-ai/agentscope/message';
-import React, { useMemo } from 'react';
+import React, { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
 
 import { ASMessageBubble } from '@/components/chat/ASMessageBubble.tsx';
 import { ConfirmCard } from '@/components/chat/ConfirmCard.tsx';
@@ -18,9 +18,12 @@ import {
 	MessageScrollerProvider,
 	MessageScrollerViewport,
 } from '@/components/ui/message-scroller.tsx';
+import { Spinner } from '@/components/ui/spinner';
 import type { ReplyPhase } from '@/hooks/useMessages';
 import { useTranslation } from '@/i18n/useI18n';
 import { cn } from '@/lib/utils';
+
+const LOAD_MORE_THRESHOLD_PX = 100;
 
 interface ChatContentProps {
 	msgs: Msg[];
@@ -31,6 +34,9 @@ interface ChatContentProps {
 	 */
 	phase: ReplyPhase;
 	disabled: boolean;
+	hasMore: boolean;
+	loadingMore: boolean;
+	onLoadMore: () => Promise<boolean>;
 	onSend: (content: ContentBlock[]) => void;
 	onUserConfirm: (
 		toolCall: ToolCallBlock,
@@ -64,6 +70,9 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 	msgs,
 	phase,
 	disabled,
+	hasMore,
+	loadingMore,
+	onLoadMore,
 	onSend,
 	onUserConfirm,
 	autoComplete,
@@ -77,6 +86,13 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 }) => {
 	const { t } = useTranslation();
 	const isEmpty = msgs.length === 0;
+	const scrollAreaRef = useRef<HTMLDivElement>(null);
+	const lastScrollTopRef = useRef<number>(0);
+	const pendingPrependRef = useRef<{
+		firstMessageId: string;
+		scrollHeight: number;
+		scrollTop: number;
+	} | null>(null);
 
 	const toConfirmedToolCalls = useMemo(() => {
 		if (msgs.length === 0) return [];
@@ -86,6 +102,56 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 			.filter((tc) => tc.state === 'asking')
 			.map((tc) => ({ replyId: lastMsg.id, toolCall: tc }));
 	}, [msgs]);
+
+	// Restore the viewport after older messages are prepended.
+	useLayoutEffect(() => {
+		if (msgs.length === 0) {
+			pendingPrependRef.current = null;
+			lastScrollTopRef.current = 0;
+			return;
+		}
+
+		const pending = pendingPrependRef.current;
+		const scrollArea = scrollAreaRef.current;
+		if (!pending || !scrollArea || msgs[0]?.id === pending.firstMessageId) return;
+
+		const heightDelta = scrollArea.scrollHeight - pending.scrollHeight;
+		const nextScrollTop = pending.scrollTop + heightDelta;
+		lastScrollTopRef.current = nextScrollTop;
+		scrollArea.scrollTop = nextScrollTop;
+		pendingPrependRef.current = null;
+	}, [msgs]);
+
+	const handleScroll = useCallback(
+		(event: React.UIEvent<HTMLDivElement>) => {
+			const scrollArea = event.currentTarget;
+			const { scrollTop, scrollHeight } = scrollArea;
+			const wasScrollingUp = scrollTop < lastScrollTopRef.current;
+			lastScrollTopRef.current = scrollTop;
+			const firstMessageId = msgs[0]?.id;
+
+			if (
+				!wasScrollingUp ||
+				scrollTop >= LOAD_MORE_THRESHOLD_PX ||
+				!firstMessageId ||
+				!hasMore ||
+				loadingMore ||
+				pendingPrependRef.current
+			) {
+				return;
+			}
+
+			pendingPrependRef.current = {
+				firstMessageId,
+				scrollHeight,
+				scrollTop,
+			};
+			void onLoadMore().then((loaded) => {
+				if (!loaded) pendingPrependRef.current = null;
+			});
+		},
+		[hasMore, loadingMore, msgs, onLoadMore],
+	);
 
 	// On an empty session the prompt and the input centre together, so every box
 	// down to the message list shrinks to its content instead of filling.
@@ -102,7 +168,16 @@ const ChatContentComponent: React.FC<ChatContentProps> = ({
 			) : (
 				<MessageScrollerProvider autoScroll={true} defaultScrollPosition={'end'}>
 					<MessageScroller>
-						<MessageScrollerViewport>
+						{loadingMore ? (
+							<div
+								role="status"
+								aria-label="Loading older messages"
+								className="pointer-events-none absolute inset-x-0 top-0 z-10 flex h-8 items-center justify-center"
+							>
+								<Spinner className="text-muted-foreground" />
+							</div>
+						) : null}
+						<MessageScrollerViewport ref={scrollAreaRef} onScroll={handleScroll}>
 							<MessageScrollerContent>
 								{msgs.map((message) => (
 									<MessageScrollerItem key={message.id} messageId={message.id}>

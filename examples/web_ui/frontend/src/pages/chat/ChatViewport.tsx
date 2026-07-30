@@ -249,6 +249,9 @@ export function ChatViewport({ agentId, sessionId, onTeamUpdated }: ChatViewport
 
 	const {
 		msgs,
+		hasMore,
+		loadingMore,
+		loadMore,
 		phase,
 		error,
 		clearError,
@@ -805,6 +808,9 @@ export function ChatViewport({ agentId, sessionId, onTeamUpdated }: ChatViewport
 									msgs={msgs}
 									phase={phase}
 									disabled={selectedModel === null}
+									hasMore={hasMore}
+									loadingMore={loadingMore}
+									onLoadMore={loadMore}
 									onSend={handleSend}
 									onUserConfirm={onUserConfirm}
 									onInterrupt={interrupt}
