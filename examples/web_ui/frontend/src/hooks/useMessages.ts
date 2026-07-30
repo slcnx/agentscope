@@ -213,7 +213,6 @@ export function useMessages(
 	}, []);
 
 	const audioManager = useAudioManager();
-	const { t } = useTranslation();
 
 	const optionsRef = useRef(options);
 	useEffect(() => {

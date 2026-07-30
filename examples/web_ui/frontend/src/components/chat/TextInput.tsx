@@ -227,6 +227,8 @@ export const TextInput = forwardRef<TextInputRef, TextInputProps>(
 					id: crypto.randomUUID(),
 					type: 'text',
 					text: value.trim(),
+					created_at: new Date().toISOString(),
+					finished_at: new Date().toISOString(),
 				};
 				blocks.push(textBlock);
 			}
